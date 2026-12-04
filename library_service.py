@@ -4,7 +4,14 @@ from datetime import date, timedelta
 from typing import Protocol, TypeVar
 import uuid
 
-from models import Book, Copy, Loan
+from models import (
+    Book,
+    Copy,
+    Loan,
+    LoanAlreadyReturnedError,
+    LoanNotFoundError,
+    NoCopyAvailableError,
+)
 
 LOAN_DURATION_DAYS = 14
 
@@ -19,18 +26,6 @@ class Repository(Protocol[T]):
     def get(self, item_id: str) -> T | None: ...
 
     def list(self) -> list[T]: ...
-
-
-class NoCopyAvailableError(Exception):
-    """Raised when no available copy exists for the requested book ISBN."""
-
-
-class LoanNotFoundError(Exception):
-    """Raised when a loan ID does not exist in the loan repository."""
-
-
-class LoanAlreadyReturnedError(Exception):
-    """Raised when attempting to return a loan that was already returned."""
 
 
 class LibraryService:

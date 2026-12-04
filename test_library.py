@@ -4,14 +4,15 @@ from datetime import date, timedelta
 
 import pytest
 
-from library_service import (
-    LOAN_DURATION_DAYS,
-    LibraryService,
+from library_service import LOAN_DURATION_DAYS, LibraryService
+from models import (
+    Book,
+    Copy,
+    Loan,
     LoanAlreadyReturnedError,
     LoanNotFoundError,
     NoCopyAvailableError,
 )
-from models import Book, Copy, Loan
 from store import BookRepository, CopyRepository, LoanRepository
 
 

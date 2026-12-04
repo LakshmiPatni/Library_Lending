@@ -31,3 +31,15 @@ class Loan:
     borrower_name: str
     due_date: date
     returned: bool = False
+
+
+class NoCopyAvailableError(Exception):
+    """Raised when no available copy exists for the requested book ISBN."""
+
+
+class LoanNotFoundError(Exception):
+    """Raised when a loan ID does not exist in the loan repository."""
+
+
+class LoanAlreadyReturnedError(Exception):
+    """Raised when attempting to return a loan that was already returned."""
