@@ -20,5 +20,3 @@ Run all tests verbosely with `pytest`:
 ```bash
 python -m pytest -v
 ```
-
-*(If your Python `Scripts` directory is on `PATH`, `pytest -v` works directly.)*
