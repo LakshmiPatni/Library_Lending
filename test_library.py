@@ -1,194 +1,192 @@
-"""Unit tests for the library lending domain models, repositories, and service."""
+from datetime import date, timedelta  # date and timedelta help test due dates and overdue dates
 
-from datetime import date, timedelta
+import pytest  # Testing tool for assertions and checking expected errors
 
-import pytest
-
-from library_service import LOAN_DURATION_DAYS, LibraryService
-from models import (
-    Book,
-    Copy,
-    Loan,
-    LoanAlreadyReturnedError,
-    LoanNotFoundError,
-    NoCopyAvailableError,
+from library_service import LOAN_DURATION_DAYS, LibraryService  # Lending rules and 14-day rule
+from models import (  # Models and custom exceptions under test
+    Book,  # Book model
+    Copy,  # Physical copy model
+    Loan,  # Loan model
+    LoanAlreadyReturnedError,  # Error for double return
+    LoanNotFoundError,  # Error for missing loan ID
+    NoCopyAvailableError,  # Error when no free copy exists
 )
-from store import BookRepository, CopyRepository, LoanRepository
+from store import BookRepository, CopyRepository, LoanRepository  # In-memory stores
 
 
-@pytest.fixture
+@pytest.fixture  # Reusable test data helper for a sample book
 def sample_book() -> Book:
-    return Book(
-        title="Clean Architecture",
-        author="Robert C. Martin",
-        isbn="978-0134494166",
+    return Book(  # Create one book to reuse across tests
+        title="Clean Architecture",  # Book title
+        author="Robert C. Martin",  # Author name
+        isbn="978-0134494166",  # ISBN key
     )
 
 
-@pytest.fixture
+@pytest.fixture  # Reusable fresh service + repos + 2 copies per test
 def library_setup(sample_book: Book):
-    book_repo = BookRepository()
-    copy_repo = CopyRepository()
-    loan_repo = LoanRepository()
+    book_repo = BookRepository()  # Fresh book store
+    copy_repo = CopyRepository()  # Fresh copy store
+    loan_repo = LoanRepository()  # Fresh loan store
 
-    book_repo.add(sample_book)
-    copy_1 = Copy(copy_id="copy-1", book=sample_book, is_available=True)
-    copy_2 = Copy(copy_id="copy-2", book=sample_book, is_available=True)
-    copy_repo.add(copy_1)
-    copy_repo.add(copy_2)
+    book_repo.add(sample_book)  # Put sample book into book store
+    copy_1 = Copy(copy_id="copy-1", book=sample_book, is_available=True)  # First available copy
+    copy_2 = Copy(copy_id="copy-2", book=sample_book, is_available=True)  # Second available copy
+    copy_repo.add(copy_1)  # Save copy-1
+    copy_repo.add(copy_2)  # Save copy-2
 
-    service = LibraryService(
-        book_repo=book_repo,
-        copy_repo=copy_repo,
-        loan_repo=loan_repo,
+    service = LibraryService(  # Wire up service with fresh stores
+        book_repo=book_repo,  # Book store
+        copy_repo=copy_repo,  # Copy store
+        loan_repo=loan_repo,  # Loan store
     )
-    return service, book_repo, copy_repo, loan_repo, sample_book
+    return service, book_repo, copy_repo, loan_repo, sample_book  # Hand back test pieces
 
 
-def test_repositories_add_get_list(sample_book: Book) -> None:
-    book_repo = BookRepository()
-    copy_repo = CopyRepository()
-    loan_repo = LoanRepository()
+def test_repositories_add_get_list(sample_book: Book) -> None:  # Check basic CRUD on all 3 stores
+    book_repo = BookRepository()  # Empty book store
+    copy_repo = CopyRepository()  # Empty copy store
+    loan_repo = LoanRepository()  # Empty loan store
 
-    book_repo.add(sample_book)
-    copy = Copy(copy_id="c-1", book=sample_book)
-    copy_repo.add(copy)
-    loan = Loan(
-        loan_id="l-1",
-        copy=copy,
-        borrower_name="Alice",
-        due_date=date(2026, 12, 18),
+    book_repo.add(sample_book)  # Add a book
+    copy = Copy(copy_id="c-1", book=sample_book)  # Create a copy (defaults to available)
+    copy_repo.add(copy)  # Add the copy
+    loan = Loan(  # Create a sample loan
+        loan_id="l-1",  # Loan ID
+        copy=copy,  # Borrowed copy
+        borrower_name="Alice",  # Borrower
+        due_date=date(2026, 12, 18),  # Sample due date
     )
-    loan_repo.add(loan)
+    loan_repo.add(loan)  # Add the loan
 
-    assert book_repo.get(sample_book.isbn) == sample_book
-    assert book_repo.get("missing-isbn") is None
-    assert book_repo.list() == [sample_book]
+    assert book_repo.get(sample_book.isbn) == sample_book  # Found saved book
+    assert book_repo.get("missing-isbn") is None  # Unknown ISBN returns None
+    assert book_repo.list() == [sample_book]  # Listed books match
 
-    assert copy_repo.get("c-1") == copy
-    assert copy_repo.get("missing-copy") is None
-    assert copy_repo.list() == [copy]
+    assert copy_repo.get("c-1") == copy  # Found saved copy
+    assert copy_repo.get("missing-copy") is None  # Unknown copy returns None
+    assert copy_repo.list() == [copy]  # Listed copies match
 
-    assert loan_repo.get("l-1") == loan
-    assert loan_repo.get("missing-loan") is None
-    assert loan_repo.list() == [loan]
+    assert loan_repo.get("l-1") == loan  # Found saved loan
+    assert loan_repo.get("missing-loan") is None  # Unknown loan returns None
+    assert loan_repo.list() == [loan]  # Listed loans match
 
 
-def test_checkout_success(library_setup) -> None:
-    service, _, copy_repo, loan_repo, sample_book = library_setup
-    checkout_day = date(2026, 12, 4)
+def test_checkout_success(library_setup) -> None:  # Happy path: checkout updates copy and loan
+    service, _, copy_repo, loan_repo, sample_book = library_setup  # Unpack test setup
+    checkout_day = date(2026, 12, 4)  # Fixed start date for predictable due date
 
-    loan = service.checkout(
-        sample_book.isbn, "Alice", today=checkout_day
+    loan = service.checkout(  # Borrow one copy
+        sample_book.isbn, "Alice", today=checkout_day  # ISBN, borrower, fixed date
     )
 
-    assert loan.borrower_name == "Alice"
-    assert loan.returned is False
-    assert loan.due_date == checkout_day + timedelta(days=LOAN_DURATION_DAYS)
-    assert loan.copy.is_available is False
-    assert copy_repo.get(loan.copy.copy_id).is_available is False
-    assert loan_repo.get(loan.loan_id) == loan
+    assert loan.borrower_name == "Alice"  # Borrower saved properly
+    assert loan.returned is False  # Loan starts open
+    assert loan.due_date == checkout_day + timedelta(days=LOAN_DURATION_DAYS)  # Due in 14 days
+    assert loan.copy.is_available is False  # Copy marked unavailable on object
+    assert copy_repo.get(loan.copy.copy_id).is_available is False  # Copy marked unavailable in store
+    assert loan_repo.get(loan.loan_id) == loan  # Loan saved in store
 
 
-def test_checkout_default_today_uses_14_days(library_setup) -> None:
-    service, _, _, _, sample_book = library_setup
-    expected_due = date.today() + timedelta(days=14)
+def test_checkout_default_today_uses_14_days(library_setup) -> None:  # Check default date is today + 14d
+    service, _, _, _, sample_book = library_setup  # Unpack setup
+    expected_due = date.today() + timedelta(days=14)  # Expected due date from today
 
-    loan = service.checkout(sample_book.isbn, "Bob")
+    loan = service.checkout(sample_book.isbn, "Bob")  # Checkout without passing today
 
-    assert loan.due_date == expected_due
-
-
-def test_checkout_no_copies_available_raises(library_setup) -> None:
-    service, _, _, _, sample_book = library_setup
-
-    service.checkout(sample_book.isbn, "Alice")
-    service.checkout(sample_book.isbn, "Bob")
-
-    with pytest.raises(NoCopyAvailableError):
-        service.checkout(sample_book.isbn, "Charlie")
+    assert loan.due_date == expected_due  # Matches 14 days from today
 
 
-def test_checkout_unknown_isbn_raises(library_setup) -> None:
-    service, _, _, _, _ = library_setup
+def test_checkout_no_copies_available_raises(library_setup) -> None:  # Error path: 3rd borrower fails
+    service, _, _, _, sample_book = library_setup  # Setup has 2 copies
 
-    with pytest.raises(NoCopyAvailableError):
-        service.checkout("000-0000000000", "Alice")
+    service.checkout(sample_book.isbn, "Alice")  # Takes copy 1
+    service.checkout(sample_book.isbn, "Bob")  # Takes copy 2
 
-
-def test_checkout_empty_borrower_raises(library_setup) -> None:
-    service, _, _, _, sample_book = library_setup
-
-    with pytest.raises(ValueError):
-        service.checkout(sample_book.isbn, "   ")
+    with pytest.raises(NoCopyAvailableError):  # Expect custom error when none left
+        service.checkout(sample_book.isbn, "Charlie")  # 3rd checkout should fail
 
 
-def test_return_copy_success(library_setup) -> None:
-    service, _, copy_repo, loan_repo, sample_book = library_setup
-    loan = service.checkout(sample_book.isbn, "Alice")
-    checked_out_copy_id = loan.copy.copy_id
+def test_checkout_unknown_isbn_raises(library_setup) -> None:  # Error path: ISBN doesn't exist
+    service, _, _, _, _ = library_setup  # Unpack service
 
-    returned_loan = service.return_copy(loan.loan_id)
-
-    assert returned_loan.returned is True
-    assert returned_loan.copy.is_available is True
-    assert loan_repo.get(loan.loan_id).returned is True
-    assert copy_repo.get(checked_out_copy_id).is_available is True
+    with pytest.raises(NoCopyAvailableError):  # No matching copies exist
+        service.checkout("000-0000000000", "Alice")  # Fake ISBN
 
 
-def test_return_copy_allows_recheckout(library_setup) -> None:
-    service, _, _, _, sample_book = library_setup
-    loan_1 = service.checkout(sample_book.isbn, "Alice")
-    service.checkout(sample_book.isbn, "Bob")
+def test_checkout_empty_borrower_raises(library_setup) -> None:  # Error path: blank name rejected
+    service, _, _, _, sample_book = library_setup  # Unpack setup
 
-    service.return_copy(loan_1.loan_id)
-    loan_3 = service.checkout(sample_book.isbn, "Charlie")
-
-    assert loan_3.copy.copy_id == loan_1.copy.copy_id
-    assert loan_3.copy.is_available is False
+    with pytest.raises(ValueError):  # Expect ValueError for blank borrower name
+        service.checkout(sample_book.isbn, "   ")  # Spaces only
 
 
-def test_return_copy_bad_id_raises(library_setup) -> None:
-    service, _, _, _, _ = library_setup
+def test_return_copy_success(library_setup) -> None:  # Happy path: return closes loan and frees copy
+    service, _, copy_repo, loan_repo, sample_book = library_setup  # Unpack setup
+    loan = service.checkout(sample_book.isbn, "Alice")  # Borrow a copy first
+    checked_out_copy_id = loan.copy.copy_id  # Remember which copy ID was borrowed
 
-    with pytest.raises(LoanNotFoundError):
-        service.return_copy("nonexistent-loan-id")
+    returned_loan = service.return_copy(loan.loan_id)  # Return it
 
-
-def test_return_copy_already_returned_raises(library_setup) -> None:
-    service, _, _, _, sample_book = library_setup
-    loan = service.checkout(sample_book.isbn, "Alice")
-    service.return_copy(loan.loan_id)
-
-    with pytest.raises(LoanAlreadyReturnedError):
-        service.return_copy(loan.loan_id)
+    assert returned_loan.returned is True  # Loan marked returned
+    assert returned_loan.copy.is_available is True  # Copy marked free again
+    assert loan_repo.get(loan.loan_id).returned is True  # Saved in loan store as returned
+    assert copy_repo.get(checked_out_copy_id).is_available is True  # Saved in copy store as free
 
 
-def test_list_overdue_with_fixed_today(library_setup) -> None:
-    service, _, _, _, sample_book = library_setup
+def test_return_copy_allows_recheckout(library_setup) -> None:  # Returned copy can be lent out again
+    service, _, _, _, sample_book = library_setup  # Setup has 2 copies
+    loan_1 = service.checkout(sample_book.isbn, "Alice")  # Borrow copy A
+    service.checkout(sample_book.isbn, "Bob")  # Borrow copy B (now 0 free)
 
-    overdue_loan = service.checkout(
-        sample_book.isbn, "Alice", today=date(2026, 11, 1)
-    )  # due 2026-11-15
-    returned_old_loan = service.checkout(
-        sample_book.isbn, "Bob", today=date(2026, 11, 1)
-    )  # due 2026-11-15, but returned
-    service.return_copy(returned_old_loan.loan_id)
+    service.return_copy(loan_1.loan_id)  # Return copy A
+    loan_3 = service.checkout(sample_book.isbn, "Charlie")  # Charlie should get copy A back
 
-    due_today_loan = service.checkout(
-        sample_book.isbn, "Charlie", today=date(2026, 11, 10)
-    )  # due 2026-11-24
-
-    fake_today = date(2026, 11, 24)
-    overdue = service.list_overdue(today=fake_today)
-
-    assert overdue == [overdue_loan]
-    assert due_today_loan not in overdue
-    assert returned_old_loan not in overdue
+    assert loan_3.copy.copy_id == loan_1.copy.copy_id  # Same copy reused
+    assert loan_3.copy.is_available is False  # Unavailable again once lent to Charlie
 
 
-def test_list_overdue_empty_when_all_on_time(library_setup) -> None:
-    service, _, _, _, sample_book = library_setup
-    service.checkout(sample_book.isbn, "Alice", today=date(2026, 12, 1))
+def test_return_copy_bad_id_raises(library_setup) -> None:  # Error path: unknown loan ID
+    service, _, _, _, _ = library_setup  # Unpack service
 
-    assert service.list_overdue(today=date(2026, 12, 5)) == []
+    with pytest.raises(LoanNotFoundError):  # Expect LoanNotFoundError
+        service.return_copy("nonexistent-loan-id")  # Bogus ID
+
+
+def test_return_copy_already_returned_raises(library_setup) -> None:  # Error path: returning twice fails
+    service, _, _, _, sample_book = library_setup  # Unpack setup
+    loan = service.checkout(sample_book.isbn, "Alice")  # Borrow copy
+    service.return_copy(loan.loan_id)  # First return succeeds
+
+    with pytest.raises(LoanAlreadyReturnedError):  # Second return raises custom error
+        service.return_copy(loan.loan_id)  # Duplicate return
+
+
+def test_list_overdue_with_fixed_today(library_setup) -> None:  # Check overdue filtering on a fixed date
+    service, _, _, _, sample_book = library_setup  # Unpack setup
+
+    overdue_loan = service.checkout(  # Borrowed Nov 1 -> due Nov 15
+        sample_book.isbn, "Alice", today=date(2026, 11, 1)  # Past due by Nov 24
+    )
+    returned_old_loan = service.checkout(  # Borrowed Nov 1 -> due Nov 15, but returned
+        sample_book.isbn, "Bob", today=date(2026, 11, 1)  # Shouldn't count since returned
+    )
+    service.return_copy(returned_old_loan.loan_id)  # Mark Bob's loan returned
+
+    due_today_loan = service.checkout(  # Borrowed Nov 10 -> due Nov 24
+        sample_book.isbn, "Charlie", today=date(2026, 11, 10)  # Due on fake_today, not overdue yet
+    )
+
+    fake_today = date(2026, 11, 24)  # Pretend today is Nov 24, 2026
+    overdue = service.list_overdue(today=fake_today)  # Get overdue loans
+
+    assert overdue == [overdue_loan]  # Only Alice's unreturned past-due loan is overdue
+    assert due_today_loan not in overdue  # Due today is not late yet
+    assert returned_old_loan not in overdue  # Already-returned loan is excluded
+
+
+def test_list_overdue_empty_when_all_on_time(library_setup) -> None:  # No overdue loans returns []
+    service, _, _, _, sample_book = library_setup  # Unpack setup
+    service.checkout(sample_book.isbn, "Alice", today=date(2026, 12, 1))  # Due Dec 15
+
+    assert service.list_overdue(today=date(2026, 12, 5)) == []  # Still on time on Dec 5
