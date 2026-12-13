@@ -190,3 +190,71 @@ def test_list_overdue_empty_when_all_on_time(library_setup) -> None:  # No overd
     service.checkout(sample_book.isbn, "Alice", today=date(2026, 12, 1))  # Due Dec 15
 
     assert service.list_overdue(today=date(2026, 12, 5)) == []  # Still on time on Dec 5
+
+
+def test_list_books_get_loan_and_copy_counts(library_setup) -> None:  # Verify service read helpers
+    service, _, _, _, sample_book = library_setup
+    loan = service.checkout(sample_book.isbn, "Alice")
+
+    assert service.list_books() == [sample_book]
+    assert service.get_loan(loan.loan_id) == loan
+    assert service.get_copy_counts() == {sample_book.isbn: (2, 1)}
+
+    with pytest.raises(LoanNotFoundError):
+        service.get_loan("missing-loan")
+
+
+def test_search_books_ranking_tiers() -> None:  # Verify +10 exact title > +5 partial title > +3 author
+    book_repo = BookRepository()
+    copy_repo = CopyRepository()
+    loan_repo = LoanRepository()
+
+    # Add in reverse score order so ranking proves sorting works rather than insertion order
+    unrelated = Book(title="Cooking Basics", author="Jane Doe", isbn="isbn-0")
+    author_only = Book(title="Algorithms Unlocked", author="Martin Fowler", isbn="isbn-3")  # +3
+    partial_title = Book(title="Martin's Testing Guide", author="Alice Smith", isbn="isbn-5")  # +5
+    partial_and_author = Book(title="Martin on Design", author="Robert Martin", isbn="isbn-8")  # +8
+    exact_title = Book(title="Martin", author="Bob Jones", isbn="isbn-10")  # +10
+    exact_and_author = Book(title="Martin", author="Martin Vance", isbn="isbn-13")  # +13
+
+    for book in [unrelated, author_only, partial_title, partial_and_author, exact_title, exact_and_author]:
+        book_repo.add(book)
+
+    service = LibraryService(book_repo=book_repo, copy_repo=copy_repo, loan_repo=loan_repo)
+    results = service.search_books("Martin")
+
+    assert results == [
+        exact_and_author,
+        exact_title,
+        partial_and_author,
+        partial_title,
+        author_only,
+    ]
+    assert unrelated not in results
+
+
+def test_search_books_case_insensitive_and_blank() -> None:  # Case-insensitive + blank query handling
+    book_repo = BookRepository()
+    book = Book(title="Python", author="Guido van Rossum", isbn="isbn-py")
+    book_repo.add(book)
+    service = LibraryService(book_repo=book_repo, copy_repo=CopyRepository(), loan_repo=LoanRepository())
+
+    assert service.search_books("PYTHON") == [book]
+    assert service.search_books("PyThOn") == [book]
+    assert service.search_books("") == []
+    assert service.search_books("   ") == []
+
+
+def test_search_books_caps_results_at_top_10() -> None:  # Verify top-10 cap keeps highest-scoring matches
+    book_repo = BookRepository()
+    # Add 12 partial title matches (+5) and 1 exact title match (+10) after them
+    for i in range(12):
+        book_repo.add(Book(title=f"Python Guide {i}", author="Someone", isbn=f"isbn-{i}"))
+    exact = Book(title="Python", author="Anyone", isbn="isbn-exact")
+    book_repo.add(exact)
+
+    service = LibraryService(book_repo=book_repo, copy_repo=CopyRepository(), loan_repo=LoanRepository())
+    results = service.search_books("Python")
+
+    assert len(results) == 10
+    assert results[0] == exact

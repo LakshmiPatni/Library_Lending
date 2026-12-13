@@ -1,88 +1,153 @@
-from datetime import date, timedelta  # date and timedelta help calculate due dates
-from typing import Protocol, TypeVar  # Protocol and TypeVar let us describe store types cleanly
-import uuid  # uuid generates random IDs for new loans
+"""Service layer containing business rules for the library lending domain."""
 
-from models import (  # Import our data shapes and custom errors
-    Book,  # Book catalog model
-    Copy,  # Physical copy model
-    Loan,  # Borrowing record model
-    LoanAlreadyReturnedError,  # Raised if someone returns a loan twice
-    LoanNotFoundError,  # Raised if a loan ID doesn't exist
-    NoCopyAvailableError,  # Raised when no free copy is left
+from datetime import date, timedelta
+from typing import Protocol, TypeVar
+import uuid
+
+from models import (
+    Book,
+    Copy,
+    Loan,
+    LoanAlreadyReturnedError,
+    LoanNotFoundError,
+    NoCopyAvailableError,
 )
 
-LOAN_DURATION_DAYS = 14  # Default loan period: 2 weeks
-T = TypeVar("T")  # Generic type stand-in (Book, Copy, or Loan)
+LOAN_DURATION_DAYS = 14
+MAX_SEARCH_RESULTS = 10
+T = TypeVar("T")
 
 
-class Repository(Protocol[T]):  # Any store with these 3 methods fits here
-    def add(self, item: T) -> None: ...  # Save or update an item
-    def get(self, item_id: str) -> T | None: ...  # Find one item by ID, or None
-    def list(self) -> list[T]: ...  # Return all stored items
+class Repository(Protocol[T]):
+    """Minimal repository interface decoupling service logic from storage details."""
+
+    def add(self, item: T) -> None: ...
+
+    def get(self, item_id: str) -> T | None: ...
+
+    def list(self) -> list[T]: ...
 
 
-class LibraryService:  # Holds the lending rules, not raw storage
+class LibraryService:
+    """Coordinates lending rules and catalog queries across repositories."""
+
     def __init__(
-        self,  # Runs when creating LibraryService
-        book_repo: Repository[Book],  # Store for books
-        copy_repo: Repository[Copy],  # Store for physical copies
-        loan_repo: Repository[Loan],  # Store for loans
+        self,
+        book_repo: Repository[Book],
+        copy_repo: Repository[Copy],
+        loan_repo: Repository[Loan],
     ) -> None:
-        self._book_repo = book_repo  # Keep reference to book store
-        self._copy_repo = copy_repo  # Keep reference to copy store
-        self._loan_repo = loan_repo  # Keep reference to loan store
+        self._book_repo = book_repo
+        self._copy_repo = copy_repo
+        self._loan_repo = loan_repo
 
     def checkout(
-        self,  # Borrow a book copy
-        isbn: str,  # Which book title to borrow
-        borrower_name: str,  # Who is borrowing it
-        today: date | None = None,  # Optional date override for easy testing
+        self,
+        isbn: str,
+        borrower_name: str,
+        today: date | None = None,
     ) -> Loan:
-        if not borrower_name.strip():  # Reject blank or spaces-only names
-            raise ValueError("Borrower name must not be empty.")  # Complain clearly
+        """Check out an available copy for the ISBN and create a 14-day loan."""
+        clean_borrower = borrower_name.strip()
+        if not clean_borrower:
+            raise ValueError("Borrower name must not be empty.")
 
-        available_copy = next(  # Pick the first matching free copy, or None
+        clean_isbn = isbn.strip()
+        available_copy = next(
             (
-                copy  # Candidate copy
-                for copy in self._copy_repo.list()  # Loop through all copies
-                if copy.book.isbn == isbn and copy.is_available  # Right book + free
+                copy
+                for copy in self._copy_repo.list()
+                if copy.book.isbn == clean_isbn and copy.is_available
             ),
-            None,  # Fallback when nothing matches
+            None,
         )
-        if available_copy is None:  # Nothing free on the shelf
-            raise NoCopyAvailableError(f"No available copy found for ISBN '{isbn}'.")  # Stop checkout
+        if available_copy is None:
+            raise NoCopyAvailableError(
+                f"No available copy found for ISBN '{clean_isbn}'."
+            )
 
-        checkout_date = today or date.today()  # Use passed date or today's date
-        available_copy.is_available = False  # Mark this copy as borrowed out
-        self._copy_repo.add(available_copy)  # Save updated copy state
+        checkout_date = today or date.today()
+        available_copy.is_available = False
+        self._copy_repo.add(available_copy)
 
-        loan = Loan(  # Build the new loan record
-            loan_id=f"loan-{uuid.uuid4().hex[:8]}",  # Short unique loan ID
-            copy=available_copy,  # Link the borrowed copy
-            borrower_name=borrower_name,  # Save borrower's name
-            due_date=checkout_date + timedelta(days=LOAN_DURATION_DAYS),  # Due 14 days later
-            returned=False,  # Starts out not returned
+        loan = Loan(
+            loan_id=f"loan-{uuid.uuid4().hex[:8]}",
+            copy=available_copy,
+            borrower_name=clean_borrower,
+            due_date=checkout_date + timedelta(days=LOAN_DURATION_DAYS),
+            returned=False,
         )
-        self._loan_repo.add(loan)  # Save the loan in loan store
-        return loan  # Hand back the created loan
+        self._loan_repo.add(loan)
+        return loan
 
-    def return_copy(self, loan_id: str) -> Loan:  # Process returning a borrowed copy
-        loan = self._loan_repo.get(loan_id)  # Look up the loan by ID
-        if loan is None:  # ID wasn't found
-            raise LoanNotFoundError(f"Loan '{loan_id}' was not found.")  # Clear error
-        if loan.returned:  # Already returned earlier
-            raise LoanAlreadyReturnedError(f"Loan '{loan_id}' has already been returned.")  # Block double return
+    def return_copy(self, loan_id: str) -> Loan:
+        """Mark a loan as returned and make its copy available again."""
+        loan = self._loan_repo.get(loan_id)
+        if loan is None:
+            raise LoanNotFoundError(f"Loan '{loan_id}' was not found.")
+        if loan.returned:
+            raise LoanAlreadyReturnedError(
+                f"Loan '{loan_id}' has already been returned."
+            )
 
-        loan.returned = True  # Close out the loan
-        loan.copy.is_available = True  # Put the copy back as available
-        self._copy_repo.add(loan.copy)  # Save updated copy state
-        self._loan_repo.add(loan)  # Save updated loan state
-        return loan  # Return updated loan
+        loan.returned = True
+        loan.copy.is_available = True
+        self._copy_repo.add(loan.copy)
+        self._loan_repo.add(loan)
+        return loan
 
-    def list_overdue(self, today: date | None = None) -> list[Loan]:  # Find late unreturned loans
-        reference_date = today or date.today()  # Use given date or today
-        return [  # Build list of overdue loans
-            loan  # Matching loan
-            for loan in self._loan_repo.list()  # Check every loan
-            if not loan.returned and loan.due_date < reference_date  # Still out and past due
+    def list_overdue(self, today: date | None = None) -> list[Loan]:
+        """Return all unreturned loans whose due date is before the given date."""
+        reference_date = today or date.today()
+        return [
+            loan
+            for loan in self._loan_repo.list()
+            if not loan.returned and loan.due_date < reference_date
         ]
+
+    def list_books(self) -> list[Book]:
+        """Return all books in the catalog sorted deterministically by title."""
+        return sorted(self._book_repo.list(), key=lambda book: book.title.lower())
+
+    def get_loan(self, loan_id: str) -> Loan:
+        """Fetch a loan by ID, raising LoanNotFoundError if it does not exist."""
+        loan = self._loan_repo.get(loan_id)
+        if loan is None:
+            raise LoanNotFoundError(f"Loan '{loan_id}' was not found.")
+        return loan
+
+    def get_copy_counts(self) -> dict[str, tuple[int, int]]:
+        """Return a mapping of ISBN -> (total_copies, available_copies) in one pass."""
+        counts: dict[str, list[int]] = {}
+        for copy in self._copy_repo.list():
+            entry = counts.setdefault(copy.book.isbn, [0, 0])
+            entry[0] += 1
+            if copy.is_available:
+                entry[1] += 1
+        return {isbn: (pair[0], pair[1]) for isbn, pair in counts.items()}
+
+    def search_books(self, query: str) -> list[Book]:
+        """Return up to 10 books ranked by relevance: exact title > partial title > author."""
+        q = query.strip().lower()
+        if not q:
+            return []
+
+        scored: list[tuple[int, Book]] = []
+        for book in self._book_repo.list():
+            score = 0
+            title_lower = book.title.lower()
+            author_lower = book.author.lower()
+
+            if title_lower == q:
+                score += 10
+            elif q in title_lower:
+                score += 5
+
+            if q in author_lower:
+                score += 3
+
+            if score > 0:
+                scored.append((score, book))
+
+        ranked = sorted(scored, key=lambda item: item[0], reverse=True)
+        return [book for _, book in ranked[:MAX_SEARCH_RESULTS]]

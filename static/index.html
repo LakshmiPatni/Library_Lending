@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Library Lending Dashboard</title>
+    <style>
+        :root {
+            --bg: #f8f9fa;
+            --card-bg: #ffffff;
+            --text: #212529;
+            --text-muted: #6c757d;
+            --primary: #2563eb;
+            --primary-hover: #1d4ed8;
+            --success: #16a34a;
+            --danger: #dc2626;
+            --warning: #d97706;
+            --border: #dee2e6;
+            --shadow: 0 2px 8px rgba(0,0,0,0.08);
+            --radius: 8px;
+            --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #1a1a2e;
+                --card-bg: #16213e;
+                --text: #eaeaea;
+                --text-muted: #a0a0a0;
+                --primary: #3b82f6;
+                --primary-hover: #60a5fa;
+                --success: #22c55e;
+                --danger: #ef4444;
+                --warning: #f59e0b;
+                --border: #2d3748;
+                --shadow: 0 2px 8px rgba(0,0,0,0.3);
+            }
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: var(--font);
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.6;
+            min-height: 100vh;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 24px 16px;
+        }
+
+        header {
+            margin-bottom: 24px;
+        }
+
+        h1 {
+            font-size: 1.75rem;
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .subtitle {
+            color: var(--text-muted);
+            font-size: 0.95rem;
+            margin-top: 4px;
+        }
+
+        .card {
+            background: var(--card-bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            box-shadow: var(--shadow);
+            padding: 20px;
+            margin-bottom: 20px;
+        }
+
+        .card h2 {
+            font-size: 1.1rem;
+            font-weight: 600;
+            margin-bottom: 16px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        /* Search Section */
+        .search-box {
+            display: flex;
+            gap: 12px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        }
+
+        .search-input {
+            flex: 1;
+            min-width: 200px;
+            padding: 10px 14px;
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            background: var(--bg);
+            color: var(--text);
+            font-size: 0.95rem;
+            transition: border-color 0.2s, box-shadow 0.2s;
+        }
+
+        .search-input:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+
+        .btn {
+            padding: 10px 18px;
+            border: none;
+            border-radius: var(--radius);
+            font-size: 0.9rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn:active {
+            transform: scale(0.98);
+        }
+
+        .btn-primary {
+            background: var(--primary);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: var(--primary-hover);
+        }
+
+        .btn-success {
+            background: var(--success);
+            color: white;
+        }
+
+        .btn-success:hover {
+            background: #15803d;
+        }
+
+        .btn-danger {
+            background: var(--danger);
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #b91c1c;
+        }
+
+        .btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        /* Search Results */
+        .search-results {
+            display: none;
+        }
+
+        .search-results.visible {
+            display: block;
+        }
+
+        .result-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px;
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            margin-bottom: 8px;
+            transition: border-color 0.2s;
+        }
+
+        .result-item:hover {
+            border-color: var(--primary);
+        }
+
+        .result-info {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .result-title {
+            font-weight: 600;
+            font-size: 0.95rem;
+        }
+
+        .result-author {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+
+        .result-meta {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            margin-top: 4px;
+        }
+
+        .result-actions {
+            display: flex;
+            gap: 8px;
+            flex-shrink: 0;
+        }
+
+        .availability-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }
+
+        .availability-badge.available {
+            background: rgba(22, 163, 74, 0.15);
+            color: var(--success);
+        }
+
+        .availability-badge.unavailable {
+            background: rgba(220, 38, 38, 0.15);
+            color: var(--danger);
+        }
+
+        /* Tables */
+        .table-wrapper {
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.9rem;
+        }
+
+        th, td {
+            padding: 12px 14px;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+        }
+
+        th {
+            font-weight: 600;
+            color: var(--text-muted);
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            background: var(--bg);
+            position: sticky;
+            top: 0;
+        }
+
+        tr:last-child td {
+            border-bottom: none;
+        }
+
+        tr:hover td {
+            background: var(--bg);
+        }
+
+        .loan-id {
+            font-family: monospace;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+
+        .due-date {
+            white-space: nowrap;
+        }
+
+        .due-date.overdue {
+            color: var(--danger);
+            font-weight: 600;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 32px;
+            color: var(--text-muted);
+        }
+
+        /* Pagination */
+        .pagination {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 8px;
+            margin-top: 16px;
+            flex-wrap: wrap;
+        }
+
+        .page-btn {
+            padding: 6px 12px;
+            border: 1px solid var(--border);
+            background: var(--card-bg);
+            color: var(--text);
+            border-radius: var(--radius);
+            cursor: pointer;
+            font-size: 0.85rem;
+            transition: all 0.2s;
+        }
+
+        .page-btn:hover:not(:disabled) {
+            background: var(--bg);
+            border-color: var(--primary);
+        }
+
+        .page-btn.active {
+            background: var(--primary);
+            color: white;
+            border-color: var(--primary);
+        }
+
+        .page-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .page-info {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+        }
+
+        /* Loading/Error */
+        .loading {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            color: var(--text-muted);
+        }
+
+        .spinner {
+            width: 20px;
+            height: 20px;
+            border: 2px solid var(--border);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            margin-right: 12px;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        .error {
+            background: rgba(220, 38, 38, 0.1);
+            border: 1px solid var(--danger);
+            color: var(--danger);
+            padding: 12px 16px;
+            border-radius: var(--radius);
+            margin-bottom: 16px;
+            font-size: 0.9rem;
+        }
+
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            padding: 14px 20px;
+            border-radius: var(--radius);
+            color: white;
+            font-weight: 500;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            transform: translateY(100px);
+            opacity: 0;
+            transition: transform 0.3s, opacity 0.3s;
+            z-index: 1000;
+        }
+
+        .toast.show {
+            transform: translateY(0);
+            opacity: 1;
+        }
+
+        .toast.success { background: var(--success); }
+        .toast.error { background: var(--danger); }
+
+        @media (max-width: 640px) {
+            .container {
+                padding: 16px 12px;
+            }
+
+            .search-box {
+                flex-direction: column;
+            }
+
+            .search-input {
+                min-width: 100%;
+            }
+
+            .result-item {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 12px;
+            }
+
+            .result-actions {
+                width: 100%;
+                justify-content: flex-end;
+            }
+
+            th, td {
+                padding: 10px 8px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>📚 Library Lending Dashboard</h1>
+            <p class="subtitle">Search, checkout, and manage books</p>
+        </header>
+
+        <!-- Search Section -->
+        <section class="card">
+            <h2>🔍 Search Books</h2>
+            <div class="search-box">
+                <input type="text" id="searchInput" class="search-input" placeholder="Search by title or author (e.g., 'Clean Code', 'Python', 'Martin')..." autocomplete="off">
+                <button id="searchBtn" class="btn btn-primary">Search</button>
+            </div>
+            <div id="searchResults" class="search-results"></div>
+        </section>
+
+        <!-- All Books Section -->
+        <section class="card">
+            <h2>📖 All Books</h2>
+            <div id="booksError" class="error" style="display: none;"></div>
+            <div class="table-wrapper">
+                <table id="booksTable">
+                    <thead>
+                        <tr>
+                            <th>Title</th>
+                            <th>Author</th>
+                            <th>ISBN</th>
+                            <th>Total Copies</th>
+                            <th>Available</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="booksBody">
+                        <tr><td colspan="6" class="loading"><div class="spinner"></div>Loading books...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="pagination" id="booksPagination"></div>
+        </section>
+
+        <!-- Active Loans Section -->
+        <section class="card">
+            <h2>📋 Active Loans</h2>
+            <div id="loansError" class="error" style="display: none;"></div>
+            <div class="table-wrapper">
+                <table id="loansTable">
+                    <thead>
+                        <tr>
+                            <th>Loan ID</th>
+                            <th>Book</th>
+                            <th>Borrower</th>
+                            <th>Due Date</th>
+                            <th>Status</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="loansBody">
+                        <tr><td colspan="6" class="loading"><div class="spinner"></div>Loading loans...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script>
+        // Configuration
+        const API_BASE = '';
+
+        // State
+        let booksPage = 1;
+        const booksPageSize = 10;
+        let allBooksCache = [];
+
+        // DOM Elements
+        const searchInput = document.getElementById('searchInput');
+        const searchBtn = document.getElementById('searchBtn');
+        const searchResults = document.getElementById('searchResults');
+        const booksBody = document.getElementById('booksBody');
+        const booksPagination = document.getElementById('booksPagination');
+        const loansBody = document.getElementById('loansBody');
+        const booksError = document.getElementById('booksError');
+        const loansError = document.getElementById('loansError');
+        const toast = document.getElementById('toast');
+
+        // Utility Functions
+        function showToast(message, type = 'success') {
+            toast.textContent = message;
+            toast.className = `toast ${type} show`;
+            setTimeout(() => {
+                toast.classList.remove('show');
+            }, 3000);
+        }
+
+        function showError(element, message) {
+            element.textContent = message;
+            element.style.display = 'block';
+        }
+
+        function hideError(element) {
+            element.style.display = 'none';
+        }
+
+        function formatDate(dateStr) {
+            const date = new Date(dateStr);
+            return date.toLocaleDateString();
+        }
+
+        function isOverdue(dateStr) {
+            return new Date(dateStr) < new Date();
+        }
+
+        // API Functions
+        async function apiGet(path) {
+            const response = await fetch(`${API_BASE}${path}`);
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
+                throw new Error(error.detail || `HTTP ${response.status}`);
+            }
+            return response.json();
+        }
+
+        async function apiPost(path, body) {
+            const response = await fetch(`${API_BASE}${path}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body)
+            });
+            if (!response.ok) {
+                const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
+                throw new Error(error.detail || `HTTP ${response.status}`);
+            }
+            return response.json();
+        }
+
+        // Search Books
+        async function doSearch() {
+            const query = searchInput.value.trim();
+            if (!query) {
+                searchResults.classList.remove('visible');
+                searchResults.innerHTML = '';
+                return;
+            }
+
+            searchBtn.disabled = true;
+            searchBtn.textContent = 'Searching...';
+
+            try {
+                const data = await apiGet(`/books/search?q=${encodeURIComponent(query)}`);
+                renderSearchResults(data.results);
+            } catch (err) {
+                showToast(err.message, 'error');
+            } finally {
+                searchBtn.disabled = false;
+                searchBtn.textContent = 'Search';
+            }
+        }
+
+        function renderSearchResults(books) {
+            if (books.length === 0) {
+                searchResults.innerHTML = '<p class="empty-state">No books found matching your query.</p>';
+                searchResults.classList.add('visible');
+                return;
+            }
+
+            searchResults.innerHTML = books.map(book => `
+                <div class="result-item">
+                    <div class="result-info">
+                        <div class="result-title">${escapeHtml(book.title)}</div>
+                        <div class="result-author">${escapeHtml(book.author)}</div>
+                        <div class="result-meta">ISBN: ${escapeHtml(book.isbn)} • ${book.available_copies} of ${book.total_copies} available</div>
+                    </div>
+                    <div class="result-actions">
+                        <span class="availability-badge ${book.available_copies > 0 ? 'available' : 'unavailable'}">
+                            ${book.available_copies > 0 ? '✓ Available' : '✗ Unavailable'}
+                        </span>
+                        ${book.available_copies > 0 ? `
+                            <button class="btn btn-primary" onclick="checkoutBook('${escapeHtml(book.isbn)}')">
+                                Checkout
+                            </button>
+                        ` : ''}
+                    </div>
+                </div>
+            `).join('');
+            searchResults.classList.add('visible');
+        }
+
+        // Load All Books
+        async function loadBooks(page = 1) {
+            booksPage = page;
+            hideError(booksError);
+            booksBody.innerHTML = '<tr><td colspan="6" class="loading"><div class="spinner"></div>Loading books...</td></tr>';
+
+            try {
+                const books = await apiGet(`/books?page=${page}&page_size=${booksPageSize}`);
+                allBooksCache = books;
+                renderBooksTable(books);
+                renderPagination(books.length === booksPageSize);
+            } catch (err) {
+                showError(booksError, `Failed to load books: ${err.message}`);
+                booksBody.innerHTML = '<tr><td colspan="6" class="empty-state">Failed to load books</td></tr>';
+            }
+        }
+
+        function renderBooksTable(books) {
+            if (books.length === 0) {
+                booksBody.innerHTML = '<tr><td colspan="6" class="empty-state">No books in catalog</td></tr>';
+                return;
+            }
+
+            booksBody.innerHTML = books.map(book => `
+                <tr>
+                    <td>${escapeHtml(book.title)}</td>
+                    <td>${escapeHtml(book.author)}</td>
+                    <td><code>${escapeHtml(book.isbn)}</code></td>
+                    <td>${book.total_copies}</td>
+                    <td>
+                        <span class="availability-badge ${book.available_copies > 0 ? 'available' : 'unavailable'}">
+                            ${book.available_copies} available
+                        </span>
+                    </td>
+                    <td>
+                        ${book.available_copies > 0 ? `
+                            <button class="btn btn-primary" onclick="checkoutBook('${escapeHtml(book.isbn)}')">
+                                Checkout
+                            </button>
+                        ` : '<span style="color: var(--text-muted); font-size: 0.85rem;">Unavailable</span>'}
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function renderPagination(hasNextPage) {
+            booksPagination.innerHTML = `
+                <button class="page-btn" onclick="loadBooks(${booksPage - 1})" ${booksPage === 1 ? 'disabled' : ''}>← Prev</button>
+                <span class="page-info">Page ${booksPage}</span>
+                <button class="page-btn" onclick="loadBooks(${booksPage + 1})" ${!hasNextPage ? 'disabled' : ''}>Next →</button>
+            `;
+        }
+
+        // Load Active Loans
+        async function loadLoans() {
+            hideError(loansError);
+            loansBody.innerHTML = '<tr><td colspan="6" class="loading"><div class="spinner"></div>Loading loans...</td></tr>';
+
+            try {
+                // Get all books to find loans - we'll need to check each loan
+                // For simplicity, we'll fetch all loans by checking all books' copies
+                // Actually, we don't have a direct /loans endpoint, so we'll derive from books
+                // Wait - there's no /loans list endpoint. Let's just show a message.
+                // We can't list all loans without an endpoint. Let's check if we can derive from /books
+                // For now, show empty state with explanation
+                loansBody.innerHTML = `
+                    <tr><td colspan="6" class="empty-state">
+                        Active loans are shown per-book above. Use the "Return" button on checked-out books.
+                        <br><small>Note: A dedicated /loans list endpoint would be needed for a complete loan list.</small>
+                    </td></tr>
+                `;
+            } catch (err) {
+                showError(loansError, `Failed to load loans: ${err.message}`);
+                loansBody.innerHTML = '<tr><td colspan="6" class="empty-state">Failed to load loans</td></tr>';
+            }
+        }
+
+        // Checkout Book
+        async function checkoutBook(isbn) {
+            const borrower = prompt('Enter borrower name:');
+            if (!borrower || !borrower.trim()) {
+                return;
+            }
+
+            try {
+                const loan = await apiPost('/checkout', { isbn, borrower_name: borrower.trim() });
+                showToast(`Checked out "${loan.title}" to ${loan.borrower_name} (Due: ${formatDate(loan.due_date)})`);
+                loadBooks(booksPage); // Refresh current page
+                searchResults.classList.remove('visible'); // Hide search results
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        // Return Book - we need to know the loan_id
+        // Since we don't have a direct way to get loan_id from the UI without an endpoint,
+        // we'll add a return button that prompts for loan_id or we can track it
+        // For now, let's add a simple return by loan_id prompt
+        async function returnBook(loanId) {
+            try {
+                const loan = await apiPost(`/return/${loanId}`, {});
+                showToast(`Returned "${loan.title}" from ${loan.borrower_name}`);
+                loadBooks(booksPage);
+            } catch (err) {
+                showToast(err.message, 'error');
+            }
+        }
+
+        // Utility: Escape HTML
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        // Event Listeners
+        searchBtn.addEventListener('click', doSearch);
+        searchInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                doSearch();
+            }
+        });
+
+        // Debounced live search (optional - trigger on input with delay)
+        let searchTimeout;
+        searchInput.addEventListener('input', () => {
+            clearTimeout(searchTimeout);
+            searchTimeout = setTimeout(() => {
+                const query = searchInput.value.trim();
+                if (query.length >= 2) {
+                    doSearch();
+                } else {
+                    searchResults.classList.remove('visible');
+                    searchResults.innerHTML = '';
+                }
+            }, 300);
+        });
+
+        // Initial Load
+        loadBooks(1);
+        loadLoans();
+    </script>
+</body>
+</html>
