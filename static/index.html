@@ -394,6 +394,68 @@
         .toast.success { background: var(--success); }
         .toast.error { background: var(--danger); }
 
+        /* Week 3 Stats & Loan Lookup */
+        .section-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 16px;
+            flex-wrap: wrap;
+        }
+
+        .section-header h2 {
+            margin-bottom: 0;
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 12px;
+        }
+
+        .stat-box {
+            background: var(--bg);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 14px 16px;
+        }
+
+        .stat-label {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+        }
+
+        .stat-value {
+            font-size: 1.4rem;
+            font-weight: 700;
+            margin-top: 4px;
+            color: var(--text);
+        }
+
+        .stat-hint {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            margin-top: 12px;
+        }
+
+        .btn-secondary {
+            background: var(--bg);
+            color: var(--text);
+            border: 1px solid var(--border);
+        }
+
+        .btn-secondary:hover {
+            border-color: var(--primary);
+        }
+
+        .btn-sm {
+            padding: 6px 12px;
+            font-size: 0.82rem;
+        }
+
         @media (max-width: 640px) {
             .container {
                 padding: 16px 12px;
@@ -428,7 +490,7 @@
     <div class="container">
         <header>
             <h1>📚 Library Lending Dashboard</h1>
-            <p class="subtitle">Search, checkout, and manage books</p>
+            <p class="subtitle">Search, checkout, return, and inspect live LRU cache stats</p>
         </header>
 
         <!-- Search Section -->
@@ -439,6 +501,34 @@
                 <button id="searchBtn" class="btn btn-primary">Search</button>
             </div>
             <div id="searchResults" class="search-results"></div>
+        </section>
+
+        <!-- Search Cache Stats Section (Week 3: GET /stats) -->
+        <section class="card">
+            <div class="section-header">
+                <h2>⚡ Search Cache Stats (LRU Cache)</h2>
+                <button id="refreshStatsBtn" class="btn btn-secondary btn-sm">Refresh Stats</button>
+            </div>
+            <div id="statsError" class="error" style="display: none;"></div>
+            <div class="stats-grid">
+                <div class="stat-box">
+                    <div class="stat-label">Cache Hits</div>
+                    <div class="stat-value" id="statHits">0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Cache Misses</div>
+                    <div class="stat-value" id="statMisses">0</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Hit Rate</div>
+                    <div class="stat-value" id="statHitRate">0%</div>
+                </div>
+                <div class="stat-box">
+                    <div class="stat-label">Cached Queries</div>
+                    <div class="stat-value" id="statSize">0 / 0</div>
+                </div>
+            </div>
+            <p class="stat-hint">Tip: Search the same term twice to watch Cache Hits go up—then checkout or return a book to see the cache clear automatically.</p>
         </section>
 
         <!-- All Books Section -->
@@ -465,9 +555,15 @@
             <div class="pagination" id="booksPagination"></div>
         </section>
 
-        <!-- Active Loans Section -->
+        <!-- Loans & Return Section -->
         <section class="card">
-            <h2>📋 Active Loans</h2>
+            <div class="section-header">
+                <h2>📋 Session Loans &amp; Returns</h2>
+            </div>
+            <div class="search-box">
+                <input type="text" id="loanLookupInput" class="search-input" placeholder="Paste a Loan ID (e.g., loan-a1b2c3d4) to inspect or return..." autocomplete="off">
+                <button id="loanLookupBtn" class="btn btn-secondary">Look Up Loan</button>
+            </div>
             <div id="loansError" class="error" style="display: none;"></div>
             <div class="table-wrapper">
                 <table id="loansTable">
@@ -494,18 +590,27 @@
     <script>
         // Configuration
         const API_BASE = '';
+        const SESSION_LOANS_KEY = 'library_lending_session_loan_ids';
 
         // State
         let booksPage = 1;
         const booksPageSize = 10;
-        let allBooksCache = [];
+        let trackedLoans = [];
 
         // DOM Elements
         const searchInput = document.getElementById('searchInput');
         const searchBtn = document.getElementById('searchBtn');
         const searchResults = document.getElementById('searchResults');
+        const refreshStatsBtn = document.getElementById('refreshStatsBtn');
+        const statsError = document.getElementById('statsError');
+        const statHits = document.getElementById('statHits');
+        const statMisses = document.getElementById('statMisses');
+        const statHitRate = document.getElementById('statHitRate');
+        const statSize = document.getElementById('statSize');
         const booksBody = document.getElementById('booksBody');
         const booksPagination = document.getElementById('booksPagination');
+        const loanLookupInput = document.getElementById('loanLookupInput');
+        const loanLookupBtn = document.getElementById('loanLookupBtn');
         const loansBody = document.getElementById('loansBody');
         const booksError = document.getElementById('booksError');
         const loansError = document.getElementById('loansError');
@@ -530,12 +635,35 @@
         }
 
         function formatDate(dateStr) {
-            const date = new Date(dateStr);
-            return date.toLocaleDateString();
+            const parsed = new Date(`${dateStr}T00:00:00`);
+            return Number.isNaN(parsed.getTime()) ? dateStr : parsed.toLocaleDateString();
         }
 
-        function isOverdue(dateStr) {
-            return new Date(dateStr) < new Date();
+        function isOverdue(loan) {
+            if (loan.returned) return false;
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const due = new Date(`${loan.due_date}T00:00:00`);
+            return due < today;
+        }
+
+        function saveSessionLoanIds() {
+            try {
+                const ids = trackedLoans.map(loan => loan.loan_id);
+                sessionStorage.setItem(SESSION_LOANS_KEY, JSON.stringify(ids));
+            } catch (_) {
+                // Ignore storage errors if blocked by browser privacy mode.
+            }
+        }
+
+        function loadSessionLoanIds() {
+            try {
+                const raw = sessionStorage.getItem(SESSION_LOANS_KEY);
+                const parsed = raw ? JSON.parse(raw) : [];
+                return Array.isArray(parsed) ? parsed : [];
+            } catch (_) {
+                return [];
+            }
         }
 
         // API Functions
@@ -549,16 +677,31 @@
         }
 
         async function apiPost(path, body) {
-            const response = await fetch(`${API_BASE}${path}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body)
-            });
+            const options = { method: 'POST' };
+            if (body !== undefined) {
+                options.headers = { 'Content-Type': 'application/json' };
+                options.body = JSON.stringify(body);
+            }
+            const response = await fetch(`${API_BASE}${path}`, options);
             if (!response.ok) {
                 const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
                 throw new Error(error.detail || `HTTP ${response.status}`);
             }
             return response.json();
+        }
+
+        // Load Cache Stats (GET /stats)
+        async function loadStats() {
+            hideError(statsError);
+            try {
+                const stats = await apiGet('/stats');
+                statHits.textContent = stats.hits;
+                statMisses.textContent = stats.misses;
+                statHitRate.textContent = `${Math.round((stats.hit_rate || 0) * 100)}%`;
+                statSize.textContent = `${stats.size} / ${stats.max_size}`;
+            } catch (err) {
+                showError(statsError, `Failed to load cache stats: ${err.message}`);
+            }
         }
 
         // Search Books
@@ -576,6 +719,7 @@
             try {
                 const data = await apiGet(`/books/search?q=${encodeURIComponent(query)}`);
                 renderSearchResults(data.results);
+                await loadStats();
             } catch (err) {
                 showToast(err.message, 'error');
             } finally {
@@ -603,7 +747,7 @@
                             ${book.available_copies > 0 ? '✓ Available' : '✗ Unavailable'}
                         </span>
                         ${book.available_copies > 0 ? `
-                            <button class="btn btn-primary" onclick="checkoutBook('${escapeHtml(book.isbn)}')">
+                            <button class="btn btn-primary checkout-btn" data-isbn="${escapeHtml(book.isbn)}">
                                 Checkout
                             </button>
                         ` : ''}
@@ -621,7 +765,6 @@
 
             try {
                 const books = await apiGet(`/books?page=${page}&page_size=${booksPageSize}`);
-                allBooksCache = books;
                 renderBooksTable(books);
                 renderPagination(books.length === booksPageSize);
             } catch (err) {
@@ -649,7 +792,7 @@
                     </td>
                     <td>
                         ${book.available_copies > 0 ? `
-                            <button class="btn btn-primary" onclick="checkoutBook('${escapeHtml(book.isbn)}')">
+                            <button class="btn btn-primary checkout-btn" data-isbn="${escapeHtml(book.isbn)}">
                                 Checkout
                             </button>
                         ` : '<span style="color: var(--text-muted); font-size: 0.85rem;">Unavailable</span>'}
@@ -660,33 +803,93 @@
 
         function renderPagination(hasNextPage) {
             booksPagination.innerHTML = `
-                <button class="page-btn" onclick="loadBooks(${booksPage - 1})" ${booksPage === 1 ? 'disabled' : ''}>← Prev</button>
+                <button class="page-btn" data-page="${booksPage - 1}" ${booksPage === 1 ? 'disabled' : ''}>← Prev</button>
                 <span class="page-info">Page ${booksPage}</span>
-                <button class="page-btn" onclick="loadBooks(${booksPage + 1})" ${!hasNextPage ? 'disabled' : ''}>Next →</button>
+                <button class="page-btn" data-page="${booksPage + 1}" ${!hasNextPage ? 'disabled' : ''}>Next →</button>
             `;
         }
 
-        // Load Active Loans
+        // Load & Render Session Loans (using GET /loans/{loan_id})
+        function upsertTrackedLoan(loan) {
+            const idx = trackedLoans.findIndex(item => item.loan_id === loan.loan_id);
+            if (idx >= 0) {
+                trackedLoans[idx] = loan;
+            } else {
+                trackedLoans.unshift(loan);
+            }
+            saveSessionLoanIds();
+            renderLoansTable();
+        }
+
         async function loadLoans() {
             hideError(loansError);
-            loansBody.innerHTML = '<tr><td colspan="6" class="loading"><div class="spinner"></div>Loading loans...</td></tr>';
+            const savedIds = loadSessionLoanIds();
+            if (savedIds.length === 0) {
+                trackedLoans = [];
+                renderLoansTable();
+                return;
+            }
 
-            try {
-                // Get all books to find loans - we'll need to check each loan
-                // For simplicity, we'll fetch all loans by checking all books' copies
-                // Actually, we don't have a direct /loans endpoint, so we'll derive from books
-                // Wait - there's no /loans list endpoint. Let's just show a message.
-                // We can't list all loans without an endpoint. Let's check if we can derive from /books
-                // For now, show empty state with explanation
+            loansBody.innerHTML = '<tr><td colspan="6" class="loading"><div class="spinner"></div>Loading loans...</td></tr>';
+            const results = await Promise.all(
+                savedIds.map(id => apiGet(`/loans/${encodeURIComponent(id)}`).catch(() => null))
+            );
+            trackedLoans = results.filter(Boolean);
+            saveSessionLoanIds();
+            renderLoansTable();
+        }
+
+        function renderLoansTable() {
+            if (trackedLoans.length === 0) {
                 loansBody.innerHTML = `
                     <tr><td colspan="6" class="empty-state">
-                        Active loans are shown per-book above. Use the "Return" button on checked-out books.
-                        <br><small>Note: A dedicated /loans list endpoint would be needed for a complete loan list.</small>
+                        No loans tracked in this browser session yet. Check out a book above or paste a Loan ID to inspect/return it.
                     </td></tr>
                 `;
+                return;
+            }
+
+            loansBody.innerHTML = trackedLoans.map(loan => {
+                const overdue = isOverdue(loan);
+                const statusBadge = loan.returned
+                    ? '<span class="availability-badge available">Returned</span>'
+                    : overdue
+                        ? '<span class="availability-badge unavailable">Overdue</span>'
+                        : '<span class="availability-badge unavailable">Checked Out</span>';
+
+                return `
+                    <tr>
+                        <td class="loan-id">${escapeHtml(loan.loan_id)}</td>
+                        <td>${escapeHtml(loan.title)}</td>
+                        <td>${escapeHtml(loan.borrower_name)}</td>
+                        <td class="due-date ${overdue ? 'overdue' : ''}">${escapeHtml(formatDate(loan.due_date))}</td>
+                        <td>${statusBadge}</td>
+                        <td>
+                            ${!loan.returned ? `
+                                <button class="btn btn-success btn-sm return-btn" data-loan-id="${escapeHtml(loan.loan_id)}">
+                                    Return
+                                </button>
+                            ` : '<span style="color: var(--text-muted); font-size: 0.85rem;">Completed</span>'}
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        async function lookupLoan() {
+            const loanId = loanLookupInput.value.trim();
+            if (!loanId) {
+                return;
+            }
+            hideError(loansError);
+            try {
+                const loan = await apiGet(`/loans/${encodeURIComponent(loanId)}`);
+                upsertTrackedLoan(loan);
+                loanLookupInput.value = '';
+                showToast(`Loaded loan ${loan.loan_id} ("${loan.title}")`);
             } catch (err) {
-                showError(loansError, `Failed to load loans: ${err.message}`);
-                loansBody.innerHTML = '<tr><td colspan="6" class="empty-state">Failed to load loans</td></tr>';
+                showError(loansError, err.message);
+                showToast(err.message, 'error');
             }
         }
 
@@ -699,23 +902,31 @@
 
             try {
                 const loan = await apiPost('/checkout', { isbn, borrower_name: borrower.trim() });
-                showToast(`Checked out "${loan.title}" to ${loan.borrower_name} (Due: ${formatDate(loan.due_date)})`);
-                loadBooks(booksPage); // Refresh current page
-                searchResults.classList.remove('visible'); // Hide search results
+                upsertTrackedLoan(loan);
+                showToast(`Checked out "${loan.title}" to ${loan.borrower_name} (ID: ${loan.loan_id})`);
+                await Promise.all([loadBooks(booksPage), loadStats()]);
+                if (searchInput.value.trim()) {
+                    const data = await apiGet(`/books/search?q=${encodeURIComponent(searchInput.value.trim())}`);
+                    renderSearchResults(data.results);
+                    await loadStats();
+                }
             } catch (err) {
                 showToast(err.message, 'error');
             }
         }
 
-        // Return Book - we need to know the loan_id
-        // Since we don't have a direct way to get loan_id from the UI without an endpoint,
-        // we'll add a return button that prompts for loan_id or we can track it
-        // For now, let's add a simple return by loan_id prompt
+        // Return Book
         async function returnBook(loanId) {
             try {
-                const loan = await apiPost(`/return/${loanId}`, {});
+                const loan = await apiPost(`/return/${encodeURIComponent(loanId)}`);
+                upsertTrackedLoan(loan);
                 showToast(`Returned "${loan.title}" from ${loan.borrower_name}`);
-                loadBooks(booksPage);
+                await Promise.all([loadBooks(booksPage), loadStats()]);
+                if (searchInput.value.trim()) {
+                    const data = await apiGet(`/books/search?q=${encodeURIComponent(searchInput.value.trim())}`);
+                    renderSearchResults(data.results);
+                    await loadStats();
+                }
             } catch (err) {
                 showToast(err.message, 'error');
             }
@@ -724,19 +935,45 @@
         // Utility: Escape HTML
         function escapeHtml(text) {
             const div = document.createElement('div');
-            div.textContent = text;
+            div.textContent = String(text);
             return div.innerHTML;
         }
 
-        // Event Listeners
+        // Event Listeners (delegated clicks prevent inline-handler injection)
         searchBtn.addEventListener('click', doSearch);
+        refreshStatsBtn.addEventListener('click', loadStats);
+        loanLookupBtn.addEventListener('click', lookupLoan);
+
         searchInput.addEventListener('keypress', (e) => {
             if (e.key === 'Enter') {
                 doSearch();
             }
         });
 
-        // Debounced live search (optional - trigger on input with delay)
+        loanLookupInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') {
+                lookupLoan();
+            }
+        });
+
+        document.addEventListener('click', (e) => {
+            const checkoutBtn = e.target.closest('.checkout-btn');
+            if (checkoutBtn) {
+                checkoutBook(checkoutBtn.dataset.isbn);
+                return;
+            }
+            const returnBtn = e.target.closest('.return-btn');
+            if (returnBtn) {
+                returnBook(returnBtn.dataset.loanId);
+                return;
+            }
+            const pageBtn = e.target.closest('.page-btn');
+            if (pageBtn && !pageBtn.disabled) {
+                loadBooks(Number(pageBtn.dataset.page));
+            }
+        });
+
+        // Debounced live search (trigger on input with delay)
         let searchTimeout;
         searchInput.addEventListener('input', () => {
             clearTimeout(searchTimeout);
@@ -754,6 +991,7 @@
         // Initial Load
         loadBooks(1);
         loadLoans();
+        loadStats();
     </script>
 </body>
 </html>
