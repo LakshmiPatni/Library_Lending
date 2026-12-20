@@ -1,5 +1,6 @@
 """FastAPI REST API for the library lending service."""
 
+import os
 from datetime import date
 from pathlib import Path
 from typing import Annotated
@@ -10,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from library_service import LibraryService
+from lru_cache import LRUCache
 from models import (
     Book,
     Loan,
@@ -18,10 +20,20 @@ from models import (
     NoCopyAvailableError,
 )
 from seed import seed_catalog
-from store import BookRepository, CopyRepository, LoanRepository
+from sqlite_store import (
+    SqliteBookRepository,
+    SqliteCopyRepository,
+    SqliteDatabase,
+    SqliteLoanRepository,
+)
+from store import LoanRepository
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
+
+# Set LIBRARY_DB_PATH to a file path to use SQLite. Leave it unset for in-memory storage (used by tests).
+DB_PATH_ENV_VAR = "LIBRARY_DB_PATH"
+SEARCH_CACHE_SIZE = 128
 
 
 # --- Pydantic Models for Request/Response ---
@@ -64,6 +76,14 @@ class ErrorResponse(BaseModel):
     detail: str
 
 
+class CacheStatsResponse(BaseModel):
+    hits: int
+    misses: int
+    size: int
+    max_size: int
+    hit_rate: float
+
+
 # --- App Setup ---
 
 app = FastAPI(
@@ -87,9 +107,6 @@ async def add_security_headers(request, call_next):
 
 # --- Dependency: Shared Service Instance ---
 
-_book_repo: BookRepository
-_copy_repo: CopyRepository
-_loan_repo: LoanRepository
 _service: LibraryService
 
 
@@ -101,16 +118,44 @@ def get_service() -> LibraryService:
 ServiceDep = Annotated[LibraryService, Depends(get_service)]
 
 
-def initialize_service() -> None:
-    """Initialize repositories and service with seed data."""
-    global _book_repo, _copy_repo, _loan_repo, _service
-    _book_repo, _copy_repo = seed_catalog()
-    _loan_repo = LoanRepository()
-    _service = LibraryService(
-        book_repo=_book_repo,
-        copy_repo=_copy_repo,
-        loan_repo=_loan_repo,
+def _build_service() -> LibraryService:
+    """Build a LibraryService backed by SQLite if LIBRARY_DB_PATH is set, otherwise in memory.
+
+    The service itself is identical in both cases. Only the repositories differ.
+    """
+    cache = LRUCache[str, tuple[Book, ...]](max_size=SEARCH_CACHE_SIZE)
+    db_path = os.environ.get(DB_PATH_ENV_VAR)
+
+    if not db_path:
+        book_repo, copy_repo = seed_catalog()
+        return LibraryService(
+            book_repo=book_repo,
+            copy_repo=copy_repo,
+            loan_repo=LoanRepository(),
+            search_cache=cache,
+        )
+
+    db = SqliteDatabase(db_path)
+    book_repo = SqliteBookRepository(db)
+    copy_repo = SqliteCopyRepository(db)
+    if not book_repo.list():  # First run on an empty file: copy the seed catalog in
+        seeded_books, seeded_copies = seed_catalog()
+        for book in seeded_books.list():
+            book_repo.add(book)
+        for copy in seeded_copies.list():
+            copy_repo.add(copy)
+    return LibraryService(
+        book_repo=book_repo,
+        copy_repo=copy_repo,
+        loan_repo=SqliteLoanRepository(db),
+        search_cache=cache,
     )
+
+
+def initialize_service() -> None:
+    """Create the shared service. Tests call this to reset state between cases."""
+    global _service
+    _service = _build_service()
 
 
 initialize_service()
@@ -246,6 +291,16 @@ def get_loan(
     except LoanNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _loan_to_response(loan)
+
+
+@app.get(
+    "/stats",
+    response_model=CacheStatsResponse,
+    summary="Search cache hit/miss statistics",
+)
+def cache_stats(service: ServiceDep) -> CacheStatsResponse:
+    """Report how effective the search cache has been since the server started."""
+    return CacheStatsResponse(**service.cache_stats())
 
 
 # --- Lightweight UI ---

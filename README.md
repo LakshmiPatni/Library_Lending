@@ -15,6 +15,10 @@ Core domain model, in-memory repositories, business logic layer, and a FastAPI R
 - `main.py` — FastAPI application exposing REST endpoints and a lightweight HTML/JS dashboard.
 - `test_library.py` — `pytest` unit tests covering the domain/service layer (Week 1).
 - `tests/test_api.py` — `pytest` API-level tests using `TestClient` (Week 2).
+- `sqlite_store.py` — SQLite repositories (`SqliteBookRepository`, `SqliteCopyRepository`, `SqliteLoanRepository`) with the same interface as the in-memory ones, plus the schema and the `BEGIN IMMEDIATE` transaction helper.
+- `lru_cache.py` — Thread-safe `LRUCache` (dict + `OrderedDict`) with hit/miss counters.
+- `tests/test_sqlite.py` — Integration tests on real temporary SQLite files, including the concurrent-checkout race test.
+- `tests/test_cache.py` — Cache unit tests, service caching tests, and the `GET /stats` test.
 - `static/index.html` — Single-page dashboard UI served at `GET /`.
 
 ## Running the Server
@@ -114,11 +118,53 @@ With the seeded catalog, try these searches:
 | `Robert C. Martin` | All 4 books by Robert C. Martin (author match, +3) |
 | `Fluent Python` | 1. "Fluent Python" (exact title, +10) |
 
+## Persistence (SQLite)
+
+Storage is chosen by the `LIBRARY_DB_PATH` environment variable:
+
+```powershell
+# SQLite file (created and seeded on first run; data survives restarts)
+$env:LIBRARY_DB_PATH = "library.db"
+uvicorn main:app --reload
+
+# Unset = in-memory (the default, and what the tests use)
+Remove-Item Env:LIBRARY_DB_PATH
+```
+
+`LibraryService` does not change between the two. Only the repositories are different.
+
+Tables (`sqlite_store.py`, `SCHEMA_SQL`, run on every startup):
+- `books(isbn PK, title, author)`
+- `copies(copy_id PK, isbn -> books, is_available)`
+- `loans(loan_id PK, copy_id -> copies, borrower_name, due_date, returned)`
+
+## Concurrency Safeguard
+
+Two checkouts for the last copy must not both succeed. There are two layers:
+
+1. **Atomic claim.** `copy_repo.claim_available_copy(isbn)` finds a free copy and marks it taken in one step. In SQLite this runs inside `BEGIN IMMEDIATE`, which takes the write lock before the read. In memory it runs under a `Lock`.
+2. **Database constraint.** A partial unique index, `one_active_loan_per_copy ON loans(copy_id) WHERE returned = 0`, rejects a second unreturned loan for the same copy even if application code were wrong.
+
+`tests/test_sqlite.py::test_concurrent_checkouts_for_last_copy_only_one_succeeds` starts two threads with separate connections to one file, releases them at the same moment with a barrier, and repeats the race 10 times. Each round must produce exactly one `ok` and one `sold_out`.
+
+If checkout fails after the copy is claimed (for example, the loan insert fails), the copy is released again.
+
+## Search Cache
+
+`search_books()` results are cached in an `LRUCache` (max 128 entries), keyed by the normalized query (trimmed and lowercased). The whole cache is cleared on any checkout or return, so cached results never reflect a stale catalog.
+
+`GET /stats` reports the counters since the server started:
+
+```bash
+curl http://localhost:8000/stats
+# {"hits": 1, "misses": 1, "size": 1, "max_size": 128, "hit_rate": 0.5}
+```
+
 ## Architecture Notes
 
 - **Layered separation**: Domain models (`models.py`), repositories (`store.py`), and business logic (`library_service.py`) are completely decoupled from HTTP concerns.
 - **Exception mapping**: Custom service exceptions (`NoCopyAvailableError`, `LoanNotFoundError`, `LoanAlreadyReturnedError`) are mapped to HTTP status codes (`409`, `404`, `409`) inside the FastAPI layer only — never inside `LibraryService`.
-- **In-memory storage**: All repositories use plain Python dictionaries. Data resets on server restart.
+- **Pluggable storage**: In-memory dictionaries by default, or SQLite when `LIBRARY_DB_PATH` is set. Both implement the same repository interface.
 - **Relevance ranking**: `search_books()` implements explicit scoring (exact title > partial title > author) with deterministic sorting.
 
 ## Seed Data
