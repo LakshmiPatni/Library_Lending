@@ -196,10 +196,12 @@ def test_list_books_get_loan_and_copy_counts(library_setup) -> None:  # Verify s
     service, _, _, _, sample_book = library_setup
     loan = service.checkout(sample_book.isbn, "Alice")
 
+    # Confirm catalog listing, single-loan lookup, and availability counts match the checkout.
     assert service.list_books() == [sample_book]
     assert service.get_loan(loan.loan_id) == loan
     assert service.get_copy_counts() == {sample_book.isbn: (2, 1)}
 
+    # Looking up a loan ID that was never created should raise LoanNotFoundError.
     with pytest.raises(LoanNotFoundError):
         service.get_loan("missing-loan")
 
@@ -209,7 +211,7 @@ def test_search_books_ranking_tiers() -> None:  # Verify +10 exact title > +5 pa
     copy_repo = CopyRepository()
     loan_repo = LoanRepository()
 
-    # Add in reverse score order so ranking proves sorting works rather than insertion order
+    # Add books in reverse score order so the returned order proves sorting actually works.
     unrelated = Book(title="Cooking Basics", author="Jane Doe", isbn="isbn-0")
     author_only = Book(title="Algorithms Unlocked", author="Martin Fowler", isbn="isbn-3")  # +3
     partial_title = Book(title="Martin's Testing Guide", author="Alice Smith", isbn="isbn-5")  # +5
@@ -220,6 +222,7 @@ def test_search_books_ranking_tiers() -> None:  # Verify +10 exact title > +5 pa
     for book in [unrelated, author_only, partial_title, partial_and_author, exact_title, exact_and_author]:
         book_repo.add(book)
 
+    # Search for "Martin" and check that highest-scoring matches come out first and non-matches drop out.
     service = LibraryService(book_repo=book_repo, copy_repo=copy_repo, loan_repo=loan_repo)
     results = service.search_books("Martin")
 
@@ -239,6 +242,7 @@ def test_search_books_case_insensitive_and_blank() -> None:  # Case-insensitive 
     book_repo.add(book)
     service = LibraryService(book_repo=book_repo, copy_repo=CopyRepository(), loan_repo=LoanRepository())
 
+    # Different letter casings should still match, while blank queries should return an empty list.
     assert service.search_books("PYTHON") == [book]
     assert service.search_books("PyThOn") == [book]
     assert service.search_books("") == []
@@ -247,7 +251,7 @@ def test_search_books_case_insensitive_and_blank() -> None:  # Case-insensitive 
 
 def test_search_books_caps_results_at_top_10() -> None:  # Verify top-10 cap keeps highest-scoring matches
     book_repo = BookRepository()
-    # Add 12 partial title matches (+5) and 1 exact title match (+10) after them
+    # Add 12 partial title matches (+5) before 1 exact title match (+10) to confirm sorting happens before slicing.
     for i in range(12):
         book_repo.add(Book(title=f"Python Guide {i}", author="Someone", isbn=f"isbn-{i}"))
     exact = Book(title="Python", author="Anyone", isbn="isbn-exact")
@@ -256,5 +260,6 @@ def test_search_books_caps_results_at_top_10() -> None:  # Verify top-10 cap kee
     service = LibraryService(book_repo=book_repo, copy_repo=CopyRepository(), loan_repo=LoanRepository())
     results = service.search_books("Python")
 
+    # Only 10 books come back, and the exact match added last still wins #1 spot.
     assert len(results) == 10
     assert results[0] == exact

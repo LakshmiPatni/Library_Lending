@@ -5,18 +5,13 @@ from store import BookRepository, CopyRepository
 
 
 def seed_catalog() -> tuple[BookRepository, CopyRepository]:
-    """Create and populate repositories with at least 20 varied books.
-
-    Includes multiple copies per book and intentional overlapping words
-    across titles and authors (e.g., "Clean Code", "Clean Architecture",
-    "The Clean Coder", "Python Crash Course", "Fluent Python",
-    "Effective Python", etc.) so exact-match vs. partial-match ranking
-    is clearly visible and testable.
-    """
+    """Create and populate repositories with 20 varied books for testing and demos."""
+    # Start with fresh empty in-memory repositories for books and physical copies.
     book_repo = BookRepository()
     copy_repo = CopyRepository()
 
-    # Define the catalog: (title, author, isbn, num_copies)
+    # Catalog list of (title, author, isbn, num_copies) with intentional word overlaps
+    # ("Clean ...", "... Python") so search ranking and pagination are easy to see.
     catalog = [
         ("Clean Code", "Robert C. Martin", "978-0132350884", 3),
         ("Clean Architecture", "Robert C. Martin", "978-0134494166", 2),
@@ -40,6 +35,7 @@ def seed_catalog() -> tuple[BookRepository, CopyRepository]:
         ("Art of Computer Programming", "Donald Knuth", "978-0201896831", 1),
     ]
 
+    # Create each Book once, then generate its requested number of available physical copies.
     for title, author, isbn, num_copies in catalog:
         book = Book(title=title, author=author, isbn=isbn)
         book_repo.add(book)

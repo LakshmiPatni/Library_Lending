@@ -28,23 +28,26 @@ from sqlite_store import (
 )
 from store import LoanRepository
 
+# Resolve folders relative to this file so launching uvicorn from any directory still works.
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
-# Set LIBRARY_DB_PATH to a file path to use SQLite. Leave it unset for in-memory storage (used by tests).
+# When LIBRARY_DB_PATH is set, use SQLite at that path; otherwise run in-memory (fast for tests).
 DB_PATH_ENV_VAR = "LIBRARY_DB_PATH"
 SEARCH_CACHE_SIZE = 128
 
 
-# --- Pydantic Models for Request/Response ---
+# --- Pydantic Models for Request/Response Shapes ---
 
 
 class CheckoutRequest(BaseModel):
+    # Enforce sensible length limits so oversized inputs are rejected automatically.
     isbn: str = Field(..., min_length=1, max_length=32, description="ISBN of the book to check out")
     borrower_name: str = Field(..., min_length=1, max_length=120, description="Name of the borrower")
 
 
 class LoanResponse(BaseModel):
+    # Shared JSON shape returned by checkout, return, and single-loan lookup.
     loan_id: str
     copy_id: str
     isbn: str
@@ -60,6 +63,7 @@ ReturnResponse = LoanResponse
 
 
 class BookResponse(BaseModel):
+    # Book catalog entry enriched with how many physical copies exist and are free right now.
     isbn: str
     title: str
     author: str
@@ -68,15 +72,18 @@ class BookResponse(BaseModel):
 
 
 class SearchResponse(BaseModel):
+    # Wrapper returned by /books/search showing both the query and ranked book list.
     query: str
     results: list[BookResponse]
 
 
 class ErrorResponse(BaseModel):
+    # Standard error payload shape used in OpenAPI docs.
     detail: str
 
 
 class CacheStatsResponse(BaseModel):
+    # Snapshot returned by GET /stats to inspect LRU cache hit/miss effectiveness.
     hits: int
     misses: int
     size: int
@@ -84,7 +91,7 @@ class CacheStatsResponse(BaseModel):
     hit_rate: float
 
 
-# --- App Setup ---
+# --- App Setup & Middleware ---
 
 app = FastAPI(
     title="Library Lending API",
@@ -92,6 +99,7 @@ app = FastAPI(
     version="1.0.0",
 )
 
+# Serve static assets (CSS/JS/HTML) only if the static folder is present.
 if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
@@ -99,13 +107,14 @@ if STATIC_DIR.is_dir():
 @app.middleware("http")
 async def add_security_headers(request, call_next):
     """Attach basic defensive HTTP security headers to all responses."""
+    # Prevent browsers from MIME-sniffing responses or embedding the app inside an iframe.
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     return response
 
 
-# --- Dependency: Shared Service Instance ---
+# --- Dependency Injection & Storage Wiring ---
 
 _service: LibraryService
 
@@ -119,13 +128,11 @@ ServiceDep = Annotated[LibraryService, Depends(get_service)]
 
 
 def _build_service() -> LibraryService:
-    """Build a LibraryService backed by SQLite if LIBRARY_DB_PATH is set, otherwise in memory.
-
-    The service itself is identical in both cases. Only the repositories differ.
-    """
+    """Build a LibraryService backed by SQLite if LIBRARY_DB_PATH is set, otherwise in memory."""
     cache = LRUCache[str, tuple[Book, ...]](max_size=SEARCH_CACHE_SIZE)
     db_path = os.environ.get(DB_PATH_ENV_VAR)
 
+    # Default path: spin up fast in-memory repositories pre-populated with our 20 seed books.
     if not db_path:
         book_repo, copy_repo = seed_catalog()
         return LibraryService(
@@ -135,10 +142,11 @@ def _build_service() -> LibraryService:
             search_cache=cache,
         )
 
+    # Persistent path: open SQLite and seed the 20 catalog books only if the database is brand new.
     db = SqliteDatabase(db_path)
     book_repo = SqliteBookRepository(db)
     copy_repo = SqliteCopyRepository(db)
-    if not book_repo.list():  # First run on an empty file: copy the seed catalog in
+    if not book_repo.list():
         seeded_books, seeded_copies = seed_catalog()
         for book in seeded_books.list():
             book_repo.add(book)
@@ -161,11 +169,12 @@ def initialize_service() -> None:
 initialize_service()
 
 
-# --- Helper Functions ---
+# --- Response Mapping Helpers ---
 
 
 def _loan_to_response(loan: Loan) -> LoanResponse:
     """Convert a Loan domain model to LoanResponse."""
+    # Flatten nested Loan -> Copy -> Book fields into one clean JSON response object.
     return LoanResponse(
         loan_id=loan.loan_id,
         copy_id=loan.copy.copy_id,
@@ -180,6 +189,7 @@ def _loan_to_response(loan: Loan) -> LoanResponse:
 
 def _book_to_response(book: Book, copy_counts: dict[str, tuple[int, int]]) -> BookResponse:
     """Convert a Book domain model to BookResponse using precomputed copy counts."""
+    # Look up (total, available) from the precomputed map so we never do per-book scans.
     total, available = copy_counts.get(book.isbn, (0, 0))
     return BookResponse(
         isbn=book.isbn,
@@ -204,6 +214,7 @@ def _book_to_response(book: Book, copy_counts: dict[str, tuple[int, int]]) -> Bo
 )
 def checkout(request: CheckoutRequest, service: ServiceDep) -> LoanResponse:
     """Check out an available copy of a book by ISBN."""
+    # Delegate lending rules to LibraryService and translate domain errors into HTTP 409 / 400.
     try:
         loan = service.checkout(request.isbn, request.borrower_name)
     except NoCopyAvailableError as exc:
@@ -228,6 +239,7 @@ def return_copy(
     service: ServiceDep,
 ) -> LoanResponse:
     """Return a previously checked-out copy by loan ID."""
+    # Map missing loan -> 404 Not Found and already returned -> 409 Conflict at the API boundary.
     try:
         loan = service.return_copy(loan_id)
     except LoanNotFoundError as exc:
@@ -249,6 +261,7 @@ def list_books(
     page_size: int = Query(10, ge=1, le=100, description="Number of items per page"),
 ) -> list[BookResponse]:
     """List books with total and available copy counts, paginated by page and page_size."""
+    # Slice the sorted book list to the requested page window, then attach copy availability.
     books = service.list_books()
     start = (page - 1) * page_size
     paginated_books = books[start : start + page_size]
@@ -267,6 +280,7 @@ def search_books(
     q: str = Query(..., max_length=200, description="Search query string"),
 ) -> SearchResponse:
     """Search books by title/author with relevance ranking (exact title > partial title > author)."""
+    # Ask the service for relevance-ranked matches (cached in LRU) and attach live copy counts.
     results = service.search_books(q)
     copy_counts = service.get_copy_counts()
     return SearchResponse(
@@ -286,6 +300,7 @@ def get_loan(
     service: ServiceDep,
 ) -> LoanResponse:
     """Get details of a specific loan by loan ID."""
+    # Look up the loan through the service and return 404 if the ID doesn't exist.
     try:
         loan = service.get_loan(loan_id)
     except LoanNotFoundError as exc:
@@ -300,6 +315,7 @@ def get_loan(
 )
 def cache_stats(service: ServiceDep) -> CacheStatsResponse:
     """Report how effective the search cache has been since the server started."""
+    # Expose live hits, misses, size, and hit_rate from the search LRUCache.
     return CacheStatsResponse(**service.cache_stats())
 
 
@@ -309,6 +325,7 @@ def cache_stats(service: ServiceDep) -> CacheStatsResponse:
 @app.get("/", response_class=HTMLResponse, summary="Serve the library dashboard UI")
 def dashboard() -> HTMLResponse:
     """Serve the single-page HTML/JS dashboard."""
+    # Read and return static/index.html directly from the resolved static directory.
     index_path = STATIC_DIR / "index.html"
     return HTMLResponse(content=index_path.read_text(encoding="utf-8"))
 
@@ -316,4 +333,5 @@ def dashboard() -> HTMLResponse:
 if __name__ == "__main__":
     import uvicorn
 
+    # Allow running directly with `python main.py` for local development on localhost:8000.
     uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
